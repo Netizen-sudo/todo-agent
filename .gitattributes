@@ -1,0 +1,5 @@
+# 统一使用 LF，避免 Windows 下克隆后格式化检查全部告警。
+* text=auto eol=lf
+
+# 图片按二进制处理，不做换行转换。
+*.png binary
