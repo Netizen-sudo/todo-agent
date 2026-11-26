@@ -298,3 +298,28 @@ test("「三天后」这种中文数字也能解析成日期", async (t) => {
   assert.equal(store.list()[0].title, "交报告");
   assert.equal(store.list()[0].dueDate, "2026-11-28");
 });
+
+test("「十二天后」这类两位数中文日期不会退化成个位数", async (t) => {
+  const { say, store } = await startAgent(t, new Date(2026, 10, 26, 10, 0, 0));
+  await say("帮我记一下交报告，十二天后到期");
+  assert.equal(store.list()[0].title, "交报告");
+  assert.equal(store.list()[0].dueDate, "2026-12-08");
+});
+
+test("「删除所有任务」是清空清单，不是去找一条叫「所有任务」的任务", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下买牛奶");
+  await say("帮我记一下取快递");
+  assert.match(await say("删除所有任务"), /清空/);
+  assert.equal(store.list().length, 0);
+});
+
+test("「把没做完的删掉」等同于批量删除未完成任务", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下买牛奶");
+  await say("帮我记一下取快递");
+  await say("牛奶买好了");
+
+  assert.match(await say("把没做完的删掉"), /未完成/);
+  assert.deepEqual(titles(store), ["买牛奶"]);
+});

@@ -31,7 +31,7 @@ export type Intent =
 export const MIN_SCORE = 55;
 
 const WEEKDAYS: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
-const DAY_COUNT: Record<string, number> = {
+const CN_DIGITS: Record<string, number> = {
   一: 1,
   二: 2,
   两: 2,
@@ -42,8 +42,23 @@ const DAY_COUNT: Record<string, number> = {
   七: 7,
   八: 8,
   九: 9,
-  十: 10,
 };
+
+/**
+ * 只处理 1–99：「十二」=12、「二十」=20、「二十一」=21。
+ * 再大的中文数字在待办场景里没意义，返回 undefined，让这段退化成普通文本。
+ */
+function parseChineseNumber(raw: string): number | undefined {
+  if (raw === "十") return 10;
+  const tensIndex = raw.indexOf("十");
+  if (tensIndex === -1) return raw.length === 1 ? CN_DIGITS[raw] : undefined;
+  const tensRaw = raw.slice(0, tensIndex);
+  const onesRaw = raw.slice(tensIndex + 1);
+  const tens = tensRaw === "" ? 1 : CN_DIGITS[tensRaw];
+  const ones = onesRaw === "" ? 0 : CN_DIGITS[onesRaw];
+  if (tens === undefined || ones === undefined) return undefined;
+  return tens * 10 + ones;
+}
 
 const DAY_OFFSETS: Array<[RegExp, number]> = [
   [/大后天/, 3],
@@ -54,7 +69,7 @@ const DAY_OFFSETS: Array<[RegExp, number]> = [
 ];
 
 const DUE_PHRASE =
-  /(?:在|于)?(?:大后天|后天|明天|明日|今天|今日|昨天|昨日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十])\s*(?:天|日)后)(?:到期|截止|之前|以前|前)?/g;
+  /(?:在|于)?(?:大后天|后天|明天|明日|今天|今日|昨天|昨日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十]+)\s*(?:天|日)后)(?:到期|截止|之前|以前|前)?/g;
 
 const PRIORITY_PHRASE =
   /高优先级|优先级高|最高优先级|紧急|急事|低优先级|优先级低|不急|不着急|中优先级|优先级中/g;
@@ -102,10 +117,10 @@ export function parseDueDate(text: string, now: Date = new Date()): string | und
     return formatDay(new Date(now.getFullYear(), Number(monthDay[1]) - 1, Number(monthDay[2])));
   }
 
-  const afterDays = text.match(/((?:\d+)|[一二两三四五六七八九十])\s*(?:天|日)后/);
+  const afterDays = text.match(/((?:\d+)|[一二两三四五六七八九十]+)\s*(?:天|日)后/);
   if (afterDays) {
     const raw = afterDays[1];
-    const amount = /^\d+$/.test(raw) ? Number(raw) : DAY_COUNT[raw];
+    const amount = /^\d+$/.test(raw) ? Number(raw) : parseChineseNumber(raw);
     if (amount) return formatDay(addDays(now, amount));
   }
 
@@ -212,8 +227,12 @@ function stripLead(text: string): string {
 function bulkScope(target: string): "all" | "completed" | "pending" | undefined {
   const cleaned = target.replace(/[了的吧\s]/g, "");
   if (!cleaned) return undefined;
-  if (/^(?:所有|全部|全都|都)$/.test(cleaned)) return "all";
-  if (/^(?:所有|全部|全都)?(?:未完成|没完成|没做|未做|待办)(?:任务|待办)?$/.test(cleaned))
+  if (/^(?:所有|全部|全都|都)(?:任务|待办|事项|清单)?$/.test(cleaned)) return "all";
+  if (
+    /^(?:(?:所有|全部|全都)?(?:未完成|没完成|没做完|未做完|没做|未做|待办|剩下|剩余))(?:任务|待办)?$/.test(
+      cleaned,
+    )
+  )
     return "pending";
   if (/^(?:所有|全部|全都)?(?:已)?(?:完成|做完|搞定)(?:任务|待办)?$/.test(cleaned))
     return "completed";
@@ -253,15 +272,14 @@ function parseDelete(text: string): Extract<Intent, { op: "delete" }> | undefine
   );
   if (!matched) return undefined;
 
-  const raw = matched[1]
-    .trim()
-    .replace(/^(?:所有|全部|全都)(?:的)?/, "")
-    .trim();
-
+  const raw = matched[1].trim();
   const scope = bulkScope(raw);
   if (scope) return { op: "delete", target: "", scope };
-  if (!raw) return undefined;
-  return { op: "delete", target: raw, scope: "matching" };
+
+  // 「所有 / 全部」这种前后缀只在按标题匹配时才需要剥掉。
+  const target = raw.replace(/^(?:所有|全部|全都)(?:的)?/, "").trim();
+  if (!target) return undefined;
+  return { op: "delete", target, scope: "matching" };
 }
 
 function toComplete(target: string): Extract<Intent, { op: "complete" }> {
@@ -339,7 +357,7 @@ function parseUpdate(text: string, now: Date): Extract<Intent, { op: "update" }>
   }
 
   const dueOnly = text.match(
-    /^(?:请|帮我|麻烦|我)?(?:把|将)?(.{1,40}?)(大后天|后天|明天|明日|今天|今日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十])\s*(?:天|日)后)(?:到期|截止|之前|前)[。!！]?$/,
+    /^(?:请|帮我|麻烦|我)?(?:把|将)?(.{1,40}?)(大后天|后天|明天|明日|今天|今日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十]+)\s*(?:天|日)后)(?:到期|截止|之前|前)[。!！]?$/,
   );
   if (dueOnly) {
     const due = parseDueDate(dueOnly[2], now);
