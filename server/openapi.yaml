@@ -30,6 +30,9 @@ paths:
               required: [title]
               properties:
                 title: { $ref: "#/components/schemas/Title" }
+                dueDate: { $ref: "#/components/schemas/DueDate" }
+                priority: { $ref: "#/components/schemas/Priority" }
+                effort: { $ref: "#/components/schemas/Effort" }
       responses:
         "201":
           description: 新建的任务
@@ -57,6 +60,12 @@ paths:
               properties:
                 title: { $ref: "#/components/schemas/Title" }
                 done: { type: boolean }
+                dueDate:
+                  oneOf: [{ $ref: "#/components/schemas/DueDate" }, { type: "null" }]
+                priority:
+                  oneOf: [{ $ref: "#/components/schemas/Priority" }, { type: "null" }]
+                effort:
+                  oneOf: [{ $ref: "#/components/schemas/Effort" }, { type: "null" }]
       responses:
         "200":
           description: 更新后的任务
@@ -86,6 +95,21 @@ components:
         id: { type: string, format: uuid }
         title: { $ref: "#/components/schemas/Title" }
         done: { type: boolean }
+        dueDate: { $ref: "#/components/schemas/DueDate" }
+        priority: { $ref: "#/components/schemas/Priority" }
+        effort: { $ref: "#/components/schemas/Effort" }
+    DueDate:
+      type: string
+      description: 到期日期，格式为 YYYY-MM-DD
+      pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+    Priority:
+      type: string
+      description: 优先级
+      enum: [high, medium, low]
+    Effort:
+      type: string
+      description: 工作量
+      enum: [small, medium, large]
     Error:
       type: object
       required: [error]

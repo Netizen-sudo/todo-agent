@@ -3,14 +3,41 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import { z } from "zod";
 
+export const PRIORITIES = ["high", "medium", "low"] as const;
+export const EFFORTS = ["small", "medium", "large"] as const;
+
+export type Priority = (typeof PRIORITIES)[number];
+export type Effort = (typeof EFFORTS)[number];
+
+// 只校验核心字段：清单文件里可能已经有历史版本或人工写入的扩展字段，
+// 读取时必须原样保留，不能在读取阶段被校验挡掉或被丢弃。
 const storedTask = z.looseObject({ id: z.string(), title: z.string(), done: z.boolean() });
 const taskList = z.array(storedTask);
-type Task = z.infer<typeof storedTask>;
-type TaskChanges = Partial<Pick<Task, "title" | "done">>;
+
+export type Task = z.infer<typeof storedTask> & {
+  dueDate?: string;
+  priority?: Priority;
+  effort?: Effort;
+};
+
+export type TaskDraft = {
+  dueDate?: string;
+  priority?: Priority;
+  effort?: Effort;
+};
+
+export type TaskChanges = {
+  title?: string;
+  done?: boolean;
+  // 传 null 表示清除该字段。
+  dueDate?: string | null;
+  priority?: Priority | null;
+  effort?: Effort | null;
+};
 
 export interface TaskStore {
   list(): Task[];
-  create(title: string): Task;
+  create(title: string, draft?: TaskDraft): Task;
   update(id: string, changes: TaskChanges): Task | undefined;
   remove(id: string): boolean;
 }
@@ -32,8 +59,11 @@ export function createJsonTaskStore(filename: string): TaskStore {
   return {
     list,
 
-    create(title) {
-      const task = { id: randomUUID(), title, done: false };
+    create(title, draft = {}) {
+      const task: Task = { id: randomUUID(), title, done: false };
+      if (draft.dueDate) task.dueDate = draft.dueDate;
+      if (draft.priority) task.priority = draft.priority;
+      if (draft.effort) task.effort = draft.effort;
       save([...list(), task]);
       return task;
     },
@@ -43,7 +73,13 @@ export function createJsonTaskStore(filename: string): TaskStore {
       const task = tasks.find((item) => item.id === id);
       if (!task) return undefined;
 
-      Object.assign(task, changes);
+      const record = task as Record<string, unknown>;
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) continue;
+        if (value === null) delete record[key];
+        else record[key] = value;
+      }
+
       save(tasks);
       return task;
     },
