@@ -10,14 +10,17 @@ import { createApp } from "./app.ts";
 import { createJsonTaskStore } from "./task-store.ts";
 import type { ChatMessage } from "../shared/chat.ts";
 
-async function startAgent(t: TestContext) {
+async function startAgent(t: TestContext, fixedNow?: Date) {
   const directory = await mkdtemp(join(tmpdir(), "todo-agent-dialog-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   const filename = join(directory, "tasks.json");
   const store = createJsonTaskStore(filename);
   // allowModel: false 让规则引擎单独接受测试，不依赖网络和密钥。
-  const app = createApp({ tasks: store, reply: createReply(store, { allowModel: false }) });
+  const app = createApp({
+    tasks: store,
+    reply: createReply(store, { allowModel: false, now: fixedNow ? () => fixedNow : undefined }),
+  });
 
   const server = app.listen(0, "127.0.0.1");
   t.after(() => server[Symbol.asyncDispose]());
@@ -177,4 +180,84 @@ test("闲聊和无法理解的话会得到引导", async (t) => {
   assert.match(await say("你好"), /小明/);
   assert.match(await say("帮我把冰箱搬走"), /没太明白|没有找到/);
   assert.equal(store.list().length, 0);
+});
+
+test("可以用「包括」把一件事拆成子任务，清单里按层级展示", async (t) => {
+  const { say, store } = await startAgent(t);
+
+  const created = await say("帮我记一下收拾房间，包括扫地、拖地、擦桌子");
+  assert.match(created, /子任务/);
+
+  const parent = store.list().find((task) => task.title === "收拾房间");
+  assert.ok(parent);
+  const children = store.list().filter((task) => task.parentId === parent.id);
+  assert.deepEqual(
+    children.map((task) => task.title),
+    ["扫地", "拖地", "擦桌子"],
+  );
+
+  const listed = await say("我有哪些任务？");
+  assert.match(listed, /└/);
+  assert.match(listed, /扫地/);
+});
+
+test("子任务全部完成后，父任务自动完成", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下收拾房间，包括扫地、拖地");
+
+  await say("扫地做完了");
+  const parent = store.list().find((task) => task.title === "收拾房间");
+  assert.equal(parent?.done, false);
+
+  const finished = await say("拖地做完了");
+  assert.match(finished, /父任务/);
+  assert.equal(store.list().find((task) => task.title === "收拾房间")?.done, true);
+});
+
+test("完成父任务时子任务一起完成", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下收拾房间，包括扫地、拖地");
+
+  const finished = await say("收拾房间做完了");
+  assert.match(finished, /2 个子任务/);
+  assert.equal(
+    store.list().every((task) => task.done),
+    true,
+  );
+});
+
+test("删除父任务会连同子任务一起删除", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下收拾房间，包括扫地、拖地");
+
+  const removed = await say("把收拾房间删掉");
+  assert.match(removed, /2 个子任务/);
+  assert.equal(store.list().length, 0);
+});
+
+test("过长的任务标题会被截断到 200 字", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下" + "买".repeat(300));
+  assert.equal(store.list()[0].title.length, 200);
+});
+
+test("能识别「周五」这类说法并算出日期", async (t) => {
+  // 2026-11-25 是周三，所以「周五」应该是 11-27。
+  const { say, store } = await startAgent(t, new Date(2026, 10, 25, 10, 0, 0));
+  await say("帮我记一下交周报，周五到期");
+  assert.equal(store.list()[0].dueDate, "2026-11-27");
+});
+
+test("纯符号和语气词不会变成任务", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("？？？");
+  await say("好的");
+  assert.equal(store.list().length, 0);
+});
+
+test("可以修改任务的优先级", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下交周报");
+  assert.match(await say("把交周报改成高优先级"), /高优先级/);
+  assert.equal(store.list()[0].priority, "high");
 });
