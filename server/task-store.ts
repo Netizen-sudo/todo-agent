@@ -18,12 +18,15 @@ export type Task = z.infer<typeof storedTask> & {
   dueDate?: string;
   priority?: Priority;
   effort?: Effort;
+  /** 子任务指向父任务的 id。父任务被删除时子任务一并删除。 */
+  parentId?: string;
 };
 
 export type TaskDraft = {
   dueDate?: string;
   priority?: Priority;
   effort?: Effort;
+  parentId?: string;
 };
 
 export type TaskChanges = {
@@ -64,6 +67,7 @@ export function createJsonTaskStore(filename: string): TaskStore {
       if (draft.dueDate) task.dueDate = draft.dueDate;
       if (draft.priority) task.priority = draft.priority;
       if (draft.effort) task.effort = draft.effort;
+      if (draft.parentId) task.parentId = draft.parentId;
       save([...list(), task]);
       return task;
     },

@@ -10,6 +10,7 @@ const createTaskSchema = z.strictObject({
   dueDate: dueDate.optional(),
   priority: z.enum(PRIORITIES).optional(),
   effort: z.enum(EFFORTS).optional(),
+  parentId: z.string().min(1).optional(),
 });
 
 const updateTaskSchema = z

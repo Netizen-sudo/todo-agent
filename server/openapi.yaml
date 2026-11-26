@@ -33,6 +33,9 @@ paths:
                 dueDate: { $ref: "#/components/schemas/DueDate" }
                 priority: { $ref: "#/components/schemas/Priority" }
                 effort: { $ref: "#/components/schemas/Effort" }
+                parentId:
+                  type: string
+                  description: 父任务 id，表示这是一条子任务
       responses:
         "201":
           description: 新建的任务
@@ -98,6 +101,9 @@ components:
         dueDate: { $ref: "#/components/schemas/DueDate" }
         priority: { $ref: "#/components/schemas/Priority" }
         effort: { $ref: "#/components/schemas/Effort" }
+        parentId:
+          type: string
+          description: 父任务 id；有值时表示这是一条子任务
     DueDate:
       type: string
       description: 到期日期，格式为 YYYY-MM-DD
