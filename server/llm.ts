@@ -15,6 +15,7 @@ const answerSchema = z.object({
     .nullable()
     .optional(),
   priority: z.enum(["high", "medium", "low"]).nullable().optional(),
+  subtasks: z.array(z.string()).optional(),
 });
 
 function systemPrompt(today: string): string {
@@ -27,10 +28,13 @@ function systemPrompt(today: string): string {
     "- target：complete/delete/update 时要操作的任务，用用户的原话片段，方便后续做模糊匹配",
     "- filter：list 时用 all / pending / done / today / overdue",
     "- dueDate：YYYY-MM-DD，只有用户明确提到时间才填",
+    "- 如果推算出来的日期已经早于今天，就顺延到下一个周期（例如今天周四说「周三」，指下周三）",
     "- priority：high / medium / low",
+    "- subtasks：add 时如果用户把一件事拆成了几步，把这几步放进数组",
     "示例：",
     '用户「衣服洗好了」→ {"op":"complete","target":"衣服"}',
     '用户「帮我记一下周三交周报」→ {"op":"add","title":"交周报","dueDate":"2026-11-25"}',
+    '用户「收拾房间，要扫地、拖地」→ {"op":"add","title":"收拾房间","subtasks":["扫地","拖地"]}',
   ].join("\n");
 }
 
@@ -69,7 +73,8 @@ export async function askModel(
           { role: "user", content: userPrompt(messages, tasks) },
         ],
       },
-      { signal: AbortSignal.timeout(8_000) },
+      // 带推理的模型单次可能要 5 秒以上，留足余量；可用 MODEL_TIMEOUT_MS 调整。
+      { signal: AbortSignal.timeout(Number(process.env.MODEL_TIMEOUT_MS ?? 15_000)) },
     );
 
     const raw = completion.choices[0]?.message?.content;
@@ -82,7 +87,13 @@ export async function askModel(
     switch (answer.op) {
       case "add":
         return answer.title
-          ? { op: "add", title: answer.title, dueDate: answer.dueDate ?? undefined }
+          ? {
+              op: "add",
+              title: answer.title,
+              dueDate: answer.dueDate ?? undefined,
+              priority: answer.priority ?? undefined,
+              subtasks: answer.subtasks,
+            }
           : undefined;
       case "list":
         return { op: "list", filter: answer.filter ?? "all" };

@@ -89,7 +89,7 @@ npm run dev
 ### 如何验证
 
 ```sh
-npm test          # 26 个用例：验收对话逐条断言、子任务、歧义反问、日期、模型兜底路径
+npm test          # 25 个用例：验收对话逐条断言、子任务、歧义反问、日期、模型兜底路径
 npm run typecheck
 npm run lint
 npm run build
