@@ -11,7 +11,14 @@ export interface UpdateChanges {
 }
 
 export type Intent =
-  | { op: "add"; title: string; dueDate?: string; priority?: Priority; effort?: Effort }
+  | {
+      op: "add";
+      title: string;
+      dueDate?: string;
+      priority?: Priority;
+      effort?: Effort;
+      subtasks?: string[];
+    }
   | { op: "list"; filter: ListFilter }
   | { op: "complete"; target: string; all: boolean }
   | { op: "delete"; target: string; scope: "matching" | "all" | "completed" }
@@ -246,7 +253,7 @@ function parseList(text: string): Extract<Intent, { op: "list" }> | undefined {
 }
 
 function priorityFromValue(value: string): Priority | undefined {
-  const matched = value.match(/^(高|中|低)$|^优先级(高|中|低)$/);
+  const matched = value.match(/^(高|中|低)(?:优先级)?$|^优先级(高|中|低)$/);
   if (!matched) return undefined;
   const level = matched[1] ?? matched[2];
   return level === "高" ? "high" : level === "中" ? "medium" : "low";
@@ -306,11 +313,31 @@ function parseAdd(text: string, now: Date): Extract<Intent, { op: "add" }> | und
     .trim();
   if (!body) return undefined;
 
-  const dueDate = parseDueDate(body, now);
-  const priority = parsePriority(body);
-  const effort = parseEffort(body);
+  // 「收拾房间，包括扫地、拖地」这类说法拆成父任务 + 子任务。
+  const grouped = body.match(
+    /^(.{1,80}?)(?:[：:，,]\s*)?(?:包括|包含|分成|拆成|分别是|子任务(?:是|有)?)\s*[：:]?\s*(.{1,160})$/,
+  );
+  let parentBody = body;
+  let subtasks: string[] | undefined;
+  if (grouped) {
+    parentBody = grouped[1];
+    subtasks = grouped[2]
+      .split(/[、,，;；]|和/)
+      .map((item) =>
+        item
+          .replace(/[。!！?？\s]+$/g, "")
+          .trim()
+          .slice(0, 200),
+      )
+      .filter((item) => item.length > 0);
+    if (subtasks.length === 0) subtasks = undefined;
+  }
 
-  const title = body
+  const dueDate = parseDueDate(parentBody, now);
+  const priority = parsePriority(parentBody);
+  const effort = parseEffort(parentBody);
+
+  const title = parentBody
     .replace(DUE_PHRASE, "")
     .replace(PRIORITY_PHRASE, "")
     .replace(EFFORT_PHRASE, "")
@@ -321,7 +348,7 @@ function parseAdd(text: string, now: Date): Extract<Intent, { op: "add" }> | und
     .slice(0, 200);
 
   if (!title) return undefined;
-  return { op: "add", title, dueDate, priority, effort };
+  return { op: "add", title, dueDate, priority, effort, subtasks };
 }
 
 /**

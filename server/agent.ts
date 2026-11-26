@@ -10,6 +10,7 @@ import {
 } from "./nlu.ts";
 import { CLARIFY_MARK, describeTask, renderCandidates, renderList } from "./render.ts";
 import type { Task, TaskStore } from "./task-store.ts";
+import { isModelConfigured } from "./model.ts";
 
 export type { ChatMessage } from "../shared/chat.ts";
 
@@ -35,9 +36,7 @@ export interface ReplyOptions {
  */
 export function createReply(tasks: TaskStore, options: ReplyOptions = {}) {
   const now = options.now ?? (() => new Date());
-  const allowModel =
-    options.allowModel ??
-    (process.env.AGENT_LLM !== "off" && Boolean(process.env.DEEPSEEK_API_KEY));
+  const allowModel = options.allowModel ?? (process.env.AGENT_LLM !== "off" && isModelConfigured());
 
   return async function reply(messages: ChatMessage[]): Promise<string> {
     const current = now();
@@ -138,8 +137,19 @@ function addTask(intent: Extract<Intent, { op: "add" }>, store: TaskStore, today
     priority: intent.priority,
     effort: intent.effort,
   });
+
+  const children = (intent.subtasks ?? []).map((title) =>
+    store.create(title, { parentId: created.id }),
+  );
   const pending = store.list().filter((task) => !task.done).length;
-  return `好的，已经记下「${created.title}」${describeTask(created, today)}。现在还有 ${pending} 条待办。`;
+  const note = describeTask(created, today);
+
+  if (children.length > 0) {
+    const names = children.map((task) => `「${task.title}」`).join("、");
+    return `好的，已经记下「${created.title}」${note}，并拆成了 ${children.length} 个子任务：${names}。现在还有 ${pending} 条待办。`;
+  }
+
+  return `好的，已经记下「${created.title}」${note}。现在还有 ${pending} 条待办。`;
 }
 
 function completeTask(
@@ -161,8 +171,35 @@ function completeTask(
   if (!found.task) return notFound(intent.target, found.candidates, store, today);
   if (found.task.done) return `「${found.task.title}」之前就已经是完成状态了。`;
 
-  store.update(found.task.id, { done: true });
-  return `好的，「${found.task.title}」已标记为完成。${remainingNote(store)}`;
+  const extra = completeTree(found.task, store);
+  return `好的，「${found.task.title}」已标记为完成${extra}。${remainingNote(store)}`;
+}
+
+/**
+ * 完成一条任务时：
+ * - 如果它是父任务，子任务一起完成；
+ * - 如果它是子任务，且兄弟都完成了，父任务自动完成。
+ */
+function completeTree(task: Task, store: TaskStore): string {
+  const children = store.list().filter((item) => item.parentId === task.id && !item.done);
+  store.update(task.id, { done: true });
+  for (const child of children) store.update(child.id, { done: true });
+
+  const notes: string[] = [];
+  if (children.length > 0) notes.push(`，连同 ${children.length} 个子任务一起`);
+
+  if (task.parentId) {
+    const siblings = store.list().filter((item) => item.parentId === task.parentId);
+    if (siblings.length > 0 && siblings.every((item) => item.done)) {
+      const parent = store.list().find((item) => item.id === task.parentId);
+      if (parent && !parent.done) {
+        store.update(parent.id, { done: true });
+        notes.push(`；子任务都完成了，父任务「${parent.title}」也一并标记为完成`);
+      }
+    }
+  }
+
+  return notes.join("");
 }
 
 function deleteTask(
@@ -190,8 +227,13 @@ function deleteTask(
     : resolveTask(intent.target, store.list());
   if (!found.task) return notFound(intent.target, found.candidates, store, today);
 
-  store.remove(found.task.id);
-  return `好，「${found.task.title}」已删除。${remainingNote(store)}`;
+  const target = found.task;
+  const children = store.list().filter((task) => task.parentId === target.id);
+  for (const child of children) store.remove(child.id);
+  store.remove(target.id);
+
+  const suffix = children.length > 0 ? `，连同 ${children.length} 个子任务` : "";
+  return `好，「${target.title}」已删除${suffix}。${remainingNote(store)}`;
 }
 
 function updateTask(

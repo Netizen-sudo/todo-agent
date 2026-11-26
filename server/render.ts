@@ -83,7 +83,29 @@ export function renderList(tasks: Task[], filter: ListFilter, today: string): st
     return "没有符合条件的任务。";
   }
 
-  const lines = visible.map((task, index) => formatTask(task, index + 1, today));
+  const visibleIds = new Set(visible.map((task) => task.id));
+  const childrenOf = new Map<string, Task[]>();
+  for (const task of visible) {
+    if (!task.parentId) continue;
+    const bucket = childrenOf.get(task.parentId) ?? [];
+    bucket.push(task);
+    childrenOf.set(task.parentId, bucket);
+  }
+
+  // 父任务被过滤掉时（比如只看看未完成），子任务就当成顶层任务展示，避免它们凭空消失。
+  const roots = visible.filter((task) => !task.parentId || !visibleIds.has(task.parentId));
+
+  const lines: string[] = [];
+  let index = 0;
+  for (const root of roots) {
+    index += 1;
+    lines.push(formatTask(root, index, today));
+    for (const child of childrenOf.get(root.id) ?? []) {
+      index += 1;
+      lines.push(`   └ ${formatTask(child, index, today)}`);
+    }
+  }
+
   return [headingFor(filter, visible, tasks.length), ...lines].join("\n");
 }
 
