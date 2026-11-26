@@ -21,7 +21,7 @@ export type Intent =
     }
   | { op: "list"; filter: ListFilter }
   | { op: "complete"; target: string; all: boolean }
-  | { op: "delete"; target: string; scope: "matching" | "all" | "completed" }
+  | { op: "delete"; target: string; scope: "matching" | "all" | "completed" | "pending" }
   | { op: "update"; target: string; changes: UpdateChanges }
   | { op: "cancel" }
   | { op: "help" }
@@ -31,6 +31,19 @@ export type Intent =
 export const MIN_SCORE = 55;
 
 const WEEKDAYS: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+const DAY_COUNT: Record<string, number> = {
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+};
 
 const DAY_OFFSETS: Array<[RegExp, number]> = [
   [/大后天/, 3],
@@ -41,7 +54,7 @@ const DAY_OFFSETS: Array<[RegExp, number]> = [
 ];
 
 const DUE_PHRASE =
-  /(?:在|于)?(?:大后天|后天|明天|明日|今天|今日|昨天|昨日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]|\d+\s*天后)(?:到期|截止|之前|以前|前)?/g;
+  /(?:在|于)?(?:大后天|后天|明天|明日|今天|今日|昨天|昨日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十])\s*(?:天|日)后)(?:到期|截止|之前|以前|前)?/g;
 
 const PRIORITY_PHRASE =
   /高优先级|优先级高|最高优先级|紧急|急事|低优先级|优先级低|不急|不着急|中优先级|优先级中/g;
@@ -89,8 +102,12 @@ export function parseDueDate(text: string, now: Date = new Date()): string | und
     return formatDay(new Date(now.getFullYear(), Number(monthDay[1]) - 1, Number(monthDay[2])));
   }
 
-  const afterDays = text.match(/(\d+)\s*天后/);
-  if (afterDays) return formatDay(addDays(now, Number(afterDays[1])));
+  const afterDays = text.match(/((?:\d+)|[一二两三四五六七八九十])\s*(?:天|日)后/);
+  if (afterDays) {
+    const raw = afterDays[1];
+    const amount = /^\d+$/.test(raw) ? Number(raw) : DAY_COUNT[raw];
+    if (amount) return formatDay(addDays(now, amount));
+  }
 
   return undefined;
 }
@@ -187,7 +204,24 @@ function stripLead(text: string): string {
   return text.replace(LEAD, "").trim();
 }
 
+/**
+ * 判断「删除 X」里的 X 是不是在指一整批任务。
+ * 注意必须先判「未完成」，再判「已完成」：「未完成」里包含「完成」两个字，
+ * 先判后者会把「删掉未完成的」执行成「删掉已完成的」。
+ */
+function bulkScope(target: string): "all" | "completed" | "pending" | undefined {
+  const cleaned = target.replace(/[了的吧\s]/g, "");
+  if (!cleaned) return undefined;
+  if (/^(?:所有|全部|全都|都)$/.test(cleaned)) return "all";
+  if (/^(?:所有|全部|全都)?(?:未完成|没完成|没做|未做|待办)(?:任务|待办)?$/.test(cleaned))
+    return "pending";
+  if (/^(?:所有|全部|全都)?(?:已)?(?:完成|做完|搞定)(?:任务|待办)?$/.test(cleaned))
+    return "completed";
+  return undefined;
+}
+
 function parseDelete(text: string): Extract<Intent, { op: "delete" }> | undefined {
+  // 只有明确说「清空 / 全部删掉」才允许清掉整张清单。
   if (
     /^(?:请|帮我|麻烦)?(?:把|将)?(?:所有|全部)?(?:的)?(?:任务|待办|清单|列表)?(?:都)?(?:清空|清掉|删光)(?:掉|吧|了)?[。!！]?$/.test(
       text,
@@ -195,21 +229,39 @@ function parseDelete(text: string): Extract<Intent, { op: "delete" }> | undefine
   ) {
     return { op: "delete", target: "", scope: "all" };
   }
+  if (
+    /^(?:请|帮我|麻烦)?(?:把|将)?(?:所有|全部|全都|都)(?:的)?(?:任务|待办)?(?:都)?(?:删掉|删除|删了)(?:吧|掉|了)?[。!！]?$/.test(
+      text,
+    )
+  ) {
+    return { op: "delete", target: "", scope: "all" };
+  }
+
+  // 动词前置：「删除买牛奶」「删掉买牛奶」
+  const leading = text.match(
+    /^(?:请|帮我|麻烦|我)?(?:把|将)?(?:删掉|删除|去掉|移除|清掉)(?:掉|了)?(.{1,40})$/,
+  );
+  if (leading) {
+    const target = leading[1].replace(/[。!！?？]+$/, "").trim();
+    const scope = bulkScope(target);
+    if (scope) return { op: "delete", target: "", scope };
+    if (target) return { op: "delete", target, scope: "matching" };
+  }
 
   const matched = text.match(
     /^(?:请|帮我|麻烦|我)?(?:把|将)?(.{0,40}?)(?:这|那)?(?:条|个|项|件)?(?:都)?(删掉|删除|去掉|移除|不要了|删了|清掉)(?:吧|掉|了|它)*[。!！]?$/,
   );
   if (!matched) return undefined;
 
-  const target = matched[1]
+  const raw = matched[1]
     .trim()
     .replace(/^(?:所有|全部|全都)(?:的)?/, "")
     .trim();
 
-  if (!target || /^(?:都|全部|所有)$/.test(target))
-    return { op: "delete", target: "", scope: "all" };
-  if (/完成|做完|搞定/.test(target)) return { op: "delete", target: "", scope: "completed" };
-  return { op: "delete", target, scope: "matching" };
+  const scope = bulkScope(raw);
+  if (scope) return { op: "delete", target: "", scope };
+  if (!raw) return undefined;
+  return { op: "delete", target: raw, scope: "matching" };
 }
 
 function toComplete(target: string): Extract<Intent, { op: "complete" }> {
@@ -238,8 +290,11 @@ function parseComplete(text: string): Extract<Intent, { op: "complete" }> | unde
 }
 
 function parseList(text: string): Extract<Intent, { op: "list" }> | undefined {
+  // 「帮我记一下逾期报告」这类带新增动词的句子，先还给 add 处理。
+  if (ADD_VERB.test(stripLead(text))) return undefined;
+
   const asksList =
-    /清单|列表|待办|任务|事项|有哪些|有什么|几条|几件|还剩|剩下|查看|列一下|列出来|看看|看一下|进度|做完|完成了没|做了什么/.test(
+    /清单|列表|待办|任务|事项|有哪些|有什么|几条|几件|还剩|剩下|查看|列一下|列出来|看看|看一下|进度|做完|完成了没|做了什么|逾期|过期|超期/.test(
       text,
     );
   if (!asksList) return undefined;
@@ -284,7 +339,7 @@ function parseUpdate(text: string, now: Date): Extract<Intent, { op: "update" }>
   }
 
   const dueOnly = text.match(
-    /^(?:请|帮我|麻烦|我)?(?:把|将)?(.{1,40}?)(大后天|后天|明天|明日|今天|今日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|\d+\s*天后)(?:到期|截止|之前|前)[。!！]?$/,
+    /^(?:请|帮我|麻烦|我)?(?:把|将)?(.{1,40}?)(大后天|后天|明天|明日|今天|今日|(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|(?:\d+|[一二两三四五六七八九十])\s*(?:天|日)后)(?:到期|截止|之前|前)[。!！]?$/,
   );
   if (dueOnly) {
     const due = parseDueDate(dueOnly[2], now);

@@ -261,3 +261,40 @@ test("可以修改任务的优先级", async (t) => {
   assert.match(await say("把交周报改成高优先级"), /高优先级/);
   assert.equal(store.list()[0].priority, "high");
 });
+
+test("「删除未完成的」删除的是未完成任务，不会误删已完成的", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下买牛奶");
+  await say("帮我记一下取快递");
+  await say("牛奶买好了");
+
+  const reply = await say("把未完成的删掉");
+  assert.match(reply, /未完成/);
+  assert.deepEqual(titles(store), ["买牛奶"]);
+  assert.equal(store.list()[0].done, true);
+});
+
+test("「删除买牛奶」这种动词前置的说法也能识别", async (t) => {
+  const { say, store } = await startAgent(t);
+  await say("帮我记一下买牛奶");
+  await say("帮我记一下取快递");
+
+  assert.match(await say("删除买牛奶"), /买牛奶/);
+  assert.deepEqual(titles(store), ["取快递"]);
+});
+
+test("「有没有逾期的？」可以不配模型直接回答", async (t) => {
+  const { say } = await startAgent(t, new Date(2026, 10, 26, 10, 0, 0));
+  await say("帮我记一下交报告，3天后到期");
+
+  // 11-29 还没到，今天（11-26）不应该有逾期任务。
+  const listed = await say("有没有逾期的？");
+  assert.match(listed, /没有逾期/);
+});
+
+test("「三天后」这种中文数字也能解析成日期", async (t) => {
+  const { say, store } = await startAgent(t, new Date(2026, 10, 25, 10, 0, 0));
+  await say("帮我记一下交报告，三天后到期");
+  assert.equal(store.list()[0].title, "交报告");
+  assert.equal(store.list()[0].dueDate, "2026-11-28");
+});

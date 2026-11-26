@@ -202,6 +202,16 @@ function completeTree(task: Task, store: TaskStore): string {
   return notes.join("");
 }
 
+function removeBatch(store: TaskStore, selected: Task[]): number {
+  const ids = new Set(selected.map((task) => task.id));
+  // 父任务被删掉时子任务一起删，避免留下 parentId 悬空的记录。
+  for (const task of store.list()) {
+    if (task.parentId && ids.has(task.parentId)) ids.add(task.id);
+  }
+  for (const id of ids) store.remove(id);
+  return ids.size;
+}
+
 function deleteTask(
   intent: Extract<Intent, { op: "delete" }>,
   store: TaskStore,
@@ -218,8 +228,17 @@ function deleteTask(
   if (intent.scope === "completed") {
     const done = store.list().filter((task) => task.done);
     if (done.length === 0) return "清单里没有已完成的任务。";
-    for (const task of done) store.remove(task.id);
-    return `已删除 ${done.length} 条已完成的任务。`;
+    const count = removeBatch(store, done);
+    const extra = count - done.length;
+    return `已删除 ${done.length} 条已完成的任务${extra > 0 ? `，连同 ${extra} 条子任务` : ""}。`;
+  }
+
+  if (intent.scope === "pending") {
+    const pending = store.list().filter((task) => !task.done);
+    if (pending.length === 0) return "清单里没有未完成的任务。";
+    const count = removeBatch(store, pending);
+    const extra = count - pending.length;
+    return `已删除 ${pending.length} 条未完成的任务${extra > 0 ? `，连同 ${extra} 条子任务` : ""}。`;
   }
 
   const found = explicit
